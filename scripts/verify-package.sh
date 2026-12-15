@@ -11,9 +11,14 @@ PACKAGE="${PACKAGES[0]}"
 (cd build/releases && shasum -a 256 -c "$(basename "$PACKAGE").sha256")
 mkdir -p .tmp/release
 UNPACKED=$(mktemp -d .tmp/release/verify.XXXXXX)
+trap 'rm -rf "$UNPACKED"' EXIT
 unzip -q "$PACKAGE" -d "$UNPACKED"
 APP="$UNPACKED/Wink.app"
 codesign --verify --deep --strict "$APP"
+if [[ "${EXPECT_NOTARIZED:-0}" == "1" ]]; then
+    xcrun stapler validate "$APP"
+    spctl --assess --type execute --verbose "$APP"
+fi
 [[ "$(lipo -archs "$APP/Contents/MacOS/Wink")" == arm64 ]]
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 [[ "$(basename "$PACKAGE")" == "Wink-$VERSION-macos-arm64.zip" ]]

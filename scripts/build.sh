@@ -35,8 +35,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-if [[ -n "${WINK_SIGNING_IDENTITY:-}" ]]; then
-    codesign --force --sign "$WINK_SIGNING_IDENTITY" --options runtime --timestamp "$APP"
+SIGN_IDENTITY="${WINK_SIGNING_IDENTITY:-${APPLE_SIGN_IDENTITY:-}}"
+if [[ -n "$SIGN_IDENTITY" ]]; then
+    codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp "$APP"
 else
     codesign --force --sign - "$APP"
 fi
