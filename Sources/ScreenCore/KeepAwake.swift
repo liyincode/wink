@@ -1,7 +1,7 @@
 import Foundation
 import IOKit.pwr_mgt
 
-/// Owns one idle-sleep assertion for the application's open-lid lifetime.
+/// Owns one idle-sleep assertion while the lid is open and the screen is unlocked.
 public final class KeepAwake {
     private let acquire: () throws -> IOPMAssertionID
     private let release: (IOPMAssertionID) -> Void
@@ -9,6 +9,7 @@ public final class KeepAwake {
     private var running = false
     private var sleeping = false
     private var lidClosed = true
+    private var screenLocked = false
     public var isActive: Bool { assertion != nil }
 
     public init(acquire: @escaping () throws -> IOPMAssertionID = {
@@ -23,9 +24,10 @@ public final class KeepAwake {
         self.acquire = acquire; self.release = release
     }
 
-    public func start(lidClosed: Bool) throws {
+    public func start(lidClosed: Bool, screenLocked: Bool = false) throws {
         running = true
         self.lidClosed = lidClosed
+        self.screenLocked = screenLocked
         try refresh()
     }
 
@@ -34,19 +36,25 @@ public final class KeepAwake {
         try refresh()
     }
 
+    public func screenLockChanged(locked: Bool) throws {
+        screenLocked = locked
+        try refresh()
+    }
+
     public func willSleep() {
         sleeping = true
         releaseAssertion()
     }
 
-    public func didWake(lidClosed: Bool) throws {
+    public func didWake(lidClosed: Bool, screenLocked: Bool = false) throws {
         sleeping = false
         self.lidClosed = lidClosed
+        self.screenLocked = screenLocked
         try refresh()
     }
 
     public func refresh() throws {
-        guard running && !sleeping && !lidClosed else { releaseAssertion(); return }
+        guard running && !sleeping && !lidClosed && !screenLocked else { releaseAssertion(); return }
         if assertion == nil { assertion = try acquire() }
     }
 

@@ -101,4 +101,72 @@ final class KeepAwakeTests: XCTestCase {
         awake = nil
         XCTAssertEqual(released, [9])
     }
+
+    func testLockingScreenReleasesAndUnlockingReacquires() throws {
+        var acquired = 0, released: [UInt32] = []
+        let awake = KeepAwake(acquire: { acquired += 1; return UInt32(acquired) }, release: { released.append($0) })
+        try awake.start(lidClosed: false)
+        try awake.screenLockChanged(locked: true)
+        try awake.screenLockChanged(locked: true)
+        try awake.refresh()
+        XCTAssertFalse(awake.isActive)
+        XCTAssertEqual(released, [1])
+        XCTAssertEqual(acquired, 1)
+        try awake.screenLockChanged(locked: false)
+        XCTAssertTrue(awake.isActive)
+        XCTAssertEqual(acquired, 2)
+    }
+
+    func testLaunchLockedDoesNotAcquireUntilUnlocked() throws {
+        var acquired = 0
+        let awake = KeepAwake(acquire: { acquired += 1; return 1 }, release: { _ in })
+        try awake.start(lidClosed: false, screenLocked: true)
+        XCTAssertFalse(awake.isActive)
+        XCTAssertEqual(acquired, 0)
+        try awake.screenLockChanged(locked: false)
+        XCTAssertTrue(awake.isActive)
+        XCTAssertEqual(acquired, 1)
+    }
+
+    func testWakeWhileScreenLockedDoesNotAcquireUntilUnlocked() throws {
+        var acquired = 0, released = 0
+        let awake = KeepAwake(acquire: { acquired += 1; return UInt32(acquired) }, release: { _ in released += 1 })
+        try awake.start(lidClosed: false)
+        awake.willSleep()
+        try awake.didWake(lidClosed: false, screenLocked: true)
+        XCTAssertFalse(awake.isActive)
+        XCTAssertEqual(acquired, 1)
+        XCTAssertEqual(released, 1)
+        try awake.screenLockChanged(locked: false)
+        XCTAssertTrue(awake.isActive)
+        XCTAssertEqual(acquired, 2)
+    }
+
+    func testClosedLidAndScreenLockBothGateAssertion() throws {
+        var acquired = 0
+        let awake = KeepAwake(acquire: { acquired += 1; return UInt32(acquired) }, release: { _ in })
+        try awake.start(lidClosed: true, screenLocked: true)
+        try awake.screenLockChanged(locked: false)
+        XCTAssertFalse(awake.isActive)
+        try awake.lidChanged(closed: false)
+        XCTAssertTrue(awake.isActive)
+        XCTAssertEqual(acquired, 1)
+        try awake.screenLockChanged(locked: true)
+        try awake.lidChanged(closed: true)
+        try awake.lidChanged(closed: false)
+        XCTAssertFalse(awake.isActive)
+        XCTAssertEqual(acquired, 1)
+    }
+
+    func testLateUnlockAfterStopDoesNotAcquire() throws {
+        var acquired = 0, released = 0
+        let awake = KeepAwake(acquire: { acquired += 1; return 1 }, release: { _ in released += 1 })
+        try awake.start(lidClosed: false)
+        try awake.screenLockChanged(locked: true)
+        awake.stop()
+        try awake.screenLockChanged(locked: false)
+        XCTAssertFalse(awake.isActive)
+        XCTAssertEqual(acquired, 1)
+        XCTAssertEqual(released, 1)
+    }
 }

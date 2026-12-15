@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var reportedDisplayError: String?
     let awake = KeepAwake()
     let lidMonitor = LidMonitor()
+    var screenLocked = false
     var observers: [NSObjectProtocol] = []
     var contextMenu: NSMenu!
     var shortcutItem: NSMenuItem!
@@ -160,9 +161,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let center = NSWorkspace.shared.notificationCenter
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            do { try self.awake.didWake(lidClosed: self.lidMonitor.isClosed()) }
+            self.screenLocked = Self.isScreenLocked()
+            do { try self.awake.didWake(lidClosed: self.lidMonitor.isClosed(), screenLocked: self.screenLocked) }
             catch {
-                try? self.awake.didWake(lidClosed: true)
+                try? self.awake.didWake(lidClosed: true, screenLocked: self.screenLocked)
                 self.showError(error)
             }
             self.displayConfigurationChanged(beginning: false)
@@ -177,12 +179,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.performRestore()
             })
         }
+        screenLocked = Self.isScreenLocked()
+        let distributed = DistributedNotificationCenter.default()
+        distributed.addObserver(self, selector: #selector(handleScreenLocked),
+            name: Notification.Name("com.apple.screenIsLocked"), object: nil, suspensionBehavior: .deliverImmediately)
+        distributed.addObserver(self, selector: #selector(handleScreenUnlocked),
+            name: Notification.Name("com.apple.screenIsUnlocked"), object: nil, suspensionBehavior: .deliverImmediately)
         do {
             let closed = try lidMonitor.start { [weak self] closed in
                 guard let self else { return }
                 do { try self.awake.lidChanged(closed: closed) } catch { self.showError(error) }
             }
-            try awake.start(lidClosed: closed)
+            try awake.start(lidClosed: closed, screenLocked: screenLocked)
         } catch { showError(error) }
         scheduleTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.checkSchedule() }
         RunLoop.main.add(scheduleTimer!, forMode: .common)
@@ -500,9 +508,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    static func isScreenLocked() -> Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
+    }
+
+    @objc func handleScreenLocked() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.handleScreenLocked() }; return }
+        screenLocked = true
+        try? awake.screenLockChanged(locked: true)
+        cancelScheduleOccurrence()
+        performRestore()
+    }
+
+    @objc func handleScreenUnlocked() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.handleScreenUnlocked() }; return }
+        screenLocked = false
+        do { try awake.screenLockChanged(locked: false) } catch { showError(error) }
+    }
+
     func checkSchedule() {
-        // Never darken the screen while the user is editing settings.
-        guard !(panel?.settingsExpanded == true && panel?.window?.isVisible == true), fadeTimer == nil else { return }
+        // Never darken the screen while the user is editing settings or the screen is locked.
+        guard !screenLocked, !(panel?.settingsExpanded == true && panel?.window?.isVisible == true), fadeTimer == nil else { return }
         let action = scheduleRunner.step(at: Date(), schedule: schedule, isBlack: session.isActive)
         saveScheduleSkip()
         switch action {
@@ -548,6 +575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func quitApp() { NSApp.terminate(nil) }
 
     func applicationWillTerminate(_ notification: Notification) {
+        DistributedNotificationCenter.default().removeObserver(self)
         awake.stop()
         lidMonitor.stop()
         displaySettleTimer?.invalidate()
