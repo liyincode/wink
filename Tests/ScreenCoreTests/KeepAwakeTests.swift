@@ -169,4 +169,37 @@ final class KeepAwakeTests: XCTestCase {
         XCTAssertEqual(acquired, 1)
         XCTAssertEqual(released, 1)
     }
+
+    func testIsSleepingTracksSleepAndWakeTransitions() throws {
+        var acquired = 0, released = 0
+        let awake = KeepAwake(acquire: { acquired += 1; return UInt32(acquired) }, release: { _ in released += 1 })
+        XCTAssertFalse(awake.isSleeping)
+        try awake.start(lidClosed: false)
+        XCTAssertFalse(awake.isSleeping)
+        awake.willSleep()
+        XCTAssertTrue(awake.isSleeping)
+        XCTAssertFalse(awake.isActive)
+        XCTAssertEqual(released, 1)
+        try awake.didWake(lidClosed: false, screenLocked: true)
+        XCTAssertFalse(awake.isSleeping)
+        XCTAssertFalse(awake.isActive)
+        try awake.screenLockChanged(locked: false)
+        XCTAssertTrue(awake.isActive)
+        XCTAssertEqual(acquired, 2)
+        // A delayed didWakeNotification arriving after early screen-wake/unlock reconciliation is idempotent.
+        try awake.didWake(lidClosed: false, screenLocked: false)
+        XCTAssertFalse(awake.isSleeping)
+        XCTAssertTrue(awake.isActive)
+        XCTAssertEqual(acquired, 2)
+    }
+
+    func testStopClearsIsSleeping() throws {
+        let awake = KeepAwake(acquire: { 1 }, release: { _ in })
+        try awake.start(lidClosed: false)
+        awake.willSleep()
+        XCTAssertTrue(awake.isSleeping)
+        awake.stop()
+        XCTAssertFalse(awake.isSleeping)
+        XCTAssertFalse(awake.isActive)
+    }
 }

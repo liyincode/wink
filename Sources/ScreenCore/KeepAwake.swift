@@ -11,6 +11,7 @@ public final class KeepAwake {
     private var lidClosed = true
     private var screenLocked = false
     public var isActive: Bool { assertion != nil }
+    public var isSleeping: Bool { running && sleeping }
 
     public init(acquire: @escaping () throws -> IOPMAssertionID = {
         var id: IOPMAssertionID = 0

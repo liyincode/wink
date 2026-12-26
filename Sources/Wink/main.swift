@@ -161,16 +161,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let center = NSWorkspace.shared.notificationCenter
         observers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.screenLocked = Self.isScreenLocked()
-            do { try self.awake.didWake(lidClosed: self.lidMonitor.isClosed(), screenLocked: self.screenLocked) }
-            catch {
-                try? self.awake.didWake(lidClosed: true, screenLocked: self.screenLocked)
-                self.showError(error)
-            }
+            self.reconcileAwakeAfterWake()
             self.displayConfigurationChanged(beginning: false)
         })
         observers.append(center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.displayConfigurationChanged(beginning: false)
+            guard let self else { return }
+            // macOS may power displays back on before delivering a delayed didWakeNotification.
+            if self.awake.isSleeping { self.reconcileAwakeAfterWake(reportErrors: false) }
+            self.displayConfigurationChanged(beginning: false)
         })
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -521,15 +519,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         performRestore()
     }
 
+    func reconcileAwakeAfterWake(screenLocked: Bool? = nil, reportErrors: Bool = true) {
+        let locked = screenLocked ?? Self.isScreenLocked()
+        self.screenLocked = locked
+        let closed: Bool
+        do { closed = try lidMonitor.isClosed() }
+        catch {
+            try? awake.didWake(lidClosed: true, screenLocked: locked)
+            if reportErrors { showError(error) }
+            return
+        }
+        do { try awake.didWake(lidClosed: closed, screenLocked: locked) }
+        catch { if reportErrors { showError(error) } }
+    }
+
     @objc func handleScreenUnlocked() {
         guard Thread.isMainThread else { DispatchQueue.main.async { self.handleScreenUnlocked() }; return }
         screenLocked = false
-        do { try awake.screenLockChanged(locked: false) } catch { showError(error) }
+        if awake.isSleeping {
+            reconcileAwakeAfterWake(screenLocked: false, reportErrors: false)
+        } else {
+            do { try awake.screenLockChanged(locked: false) } catch { showError(error) }
+        }
     }
 
     func checkSchedule() {
-        // Never darken the screen while the user is editing settings or the screen is locked.
-        guard !screenLocked, !(panel?.settingsExpanded == true && panel?.window?.isVisible == true), fadeTimer == nil else { return }
+        // Never darken the screen while the user is editing settings, the screen is locked, or the Mac is sleeping.
+        guard !screenLocked, !awake.isSleeping, !(panel?.settingsExpanded == true && panel?.window?.isVisible == true), fadeTimer == nil else { return }
         let action = scheduleRunner.step(at: Date(), schedule: schedule, isBlack: session.isActive)
         saveScheduleSkip()
         switch action {
@@ -562,7 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = "Wink"
         alert.informativeText = error.localizedDescription
-        let canRetry = session.hasPendingRecovery && !session.isDimming
+        let canRetry = session.isActive && session.hasPendingRecovery && !session.isDimming
         if canRetry { alert.addButton(withTitle: L10n.text("Retry Restore")) }
         alert.addButton(withTitle: L10n.text("OK"))
         NSApp.activate(ignoringOtherApps: true)
